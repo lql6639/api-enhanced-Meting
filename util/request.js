@@ -50,9 +50,11 @@ const parse = JSON.parse
 const characters = 'abcdefghijklmnopqrstuvwxyz'
 const charactersLength = characters.length
 
-// 预先创建HTTP/HTTPS agents并重用
-const createHttpAgent = () => new http.Agent({ keepAlive: true })
-const createHttpsAgent = () => new https.Agent({ keepAlive: true })
+// 复用 HTTP/HTTPS keep-alive Agent：模块级单例，全进程只建一次连接池。
+// 之前的写法是每次请求都 new 一个 Agent，keepAlive 完全失效，
+// 每个请求都重新走 DNS + TCP + TLS 握手，是音乐加载慢的主因之一。
+const sharedHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 50 })
+const sharedHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 50 })
 
 // 预先计算WNMCID（只计算一次）
 const WNMCID = (function () {
@@ -403,8 +405,11 @@ const createRequest = (uri, data, options) => {
       url: url,
       headers: headers,
       data: new URLSearchParams(encryptData).toString(),
-      httpAgent: createHttpAgent(),
-      httpsAgent: createHttpsAgent(),
+      httpAgent: sharedHttpAgent,
+      httpsAgent: sharedHttpsAgent,
+      // 关键：无 timeout 时请求会无限挂起（Vercel 函数被拖到整体超时才返回），
+      // 导致音乐加载"特别慢"。设 10s 超时快速失败，配合上游容灾/重试。
+      timeout: 10000,
     }
 
     // DEBUG: 完整 cookie 属于登录凭证，只打长度
