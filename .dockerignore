@@ -15,4 +15,5 @@
 !generateConfig.js
 !package.json
 !pnpm-lock.yaml
+!pnpm-workspace.yaml
 !LICENSE

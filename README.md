@@ -11,7 +11,7 @@
 ## 核心能力对比
 
 | 功能 | 原 api-enhanced | 本项目 |
-|------|---------------|--------|
+| ------ | --------------- | -------- |
 | meting 兼容端点 `/meting` | ❌ 无 | ✅ 完全兼容 |
 | VIP Cookie 全链路透传 | ❌ 无 | ✅ 支持 |
 | 灰色歌曲自动解灰（酷我/咪咕/QQ） | ❌ 无 | ✅ 支持 |
@@ -31,8 +31,8 @@
 ### 安装
 
 ```bash
-git clone https://github.com/qijie233/meting-api-enhanced.git
-cd meting-api-enhanced
+git clone https://github.com/lql6639/api-enhanced-Meting.git
+cd api-enhanced-Meting
 pnpm install
 ```
 
@@ -52,10 +52,10 @@ $env:PORT=4000; node app.js
 服务启动后访问：
 
 | 页面 | 地址 |
-|------|------|
-| API 服务首页 | http://localhost:3000/ |
-| **meting 文档页** | http://localhost:3000/meting.html |
-| 听歌打卡示例 | http://localhost:3000/scrobble.html |
+| ------ | ------ |
+| API 服务首页 | <http://localhost:3000/> |
+| **meting 文档页** | <http://localhost:3000/meting.html> |
+| 听歌打卡示例 | <http://localhost:3000/scrobble.html> |
 
 ---
 
@@ -78,7 +78,7 @@ http://localhost:3000/meting/?type=search&id=Adele&limit=5
 ### 参数说明
 
 | 参数 | 说明 | 默认值 |
-|------|--------|--------|
+| ------ | -------- | -------- |
 | `type` | `name` · `artist` · `url` · `pic` · `lrc` · `song` · `playlist` · `search` | **必填** |
 | `id` | 歌曲/歌单 ID；`type=search` 时为搜索关键词 | **必填** |
 | `server` | 数据源：`netease`（网易云）/ `tencent`（QQ 音乐）；其他值返回 `400` | `netease` |
@@ -214,7 +214,7 @@ PUBLIC_BLOCK_PREFIXES=login,register,activate,captcha,sms,verify,user,cloud,voic
 ## 环境变量
 
 | 变量 | 默认值 | 说明 |
-|------|--------|------|
+| ------ | -------- | ------ |
 | `PORT` | `3000` | 服务端口 |
 | `CORS_ALLOW_ORIGIN` | `*` | 允许跨域请求的域名 |
 | `ENABLE_PROXY` | `false` | 是否启用反向代理 |

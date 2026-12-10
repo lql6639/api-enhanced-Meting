@@ -13,12 +13,21 @@ const tmpPath = require('os').tmpdir()
 const {
   cookieToJson,
   cookieObjToString,
+  getCookieHeader,
+  hasCookie,
   toBoolean,
   generateRandomChineseIP,
-  maskSecret,
 } = require('./index')
 const { URLSearchParams, URL } = require('url')
-const { APP_CONF } = require('../util/config.json')
+const { APP_CONF } = require('./config.json')
+const { loadNeapiKey } = require('./neapiKey')
+const {
+  getToken: antiCheatTokenV2,
+} = require('../module/register_checktoken_v2')
+const {
+  getToken: antiCheatTokenV3,
+} = require('../module/register_checktoken_v3')
+const registerNeapikey = require('../module/register_neapikey')
 
 // 预先读取匿名token并缓存
 const anonymous_token = fs.readFileSync(
@@ -50,11 +59,9 @@ const parse = JSON.parse
 const characters = 'abcdefghijklmnopqrstuvwxyz'
 const charactersLength = characters.length
 
-// 复用 HTTP/HTTPS keep-alive Agent：模块级单例，全进程只建一次连接池。
-// 之前的写法是每次请求都 new 一个 Agent，keepAlive 完全失效，
-// 每个请求都重新走 DNS + TCP + TLS 握手，是音乐加载慢的主因之一。
-const sharedHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 50 })
-const sharedHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 50 })
+// 预先创建HTTP/HTTPS agents并重用
+const createHttpAgent = () => new http.Agent({ keepAlive: true })
+const createHttpsAgent = () => new https.Agent({ keepAlive: true })
 
 // 预先计算WNMCID（只计算一次）
 const WNMCID = (function () {
@@ -64,6 +71,23 @@ const WNMCID = (function () {
   }
   return `${randomString}.${now().toString()}.01.0`
 })()
+
+let NMTID = ''
+let NMTID_RETRIES_LEFT = 3
+
+// neapi 配置过期时只让一个请求去刷新，并发的其余请求共用同一次结果
+let neapiUserStatus = ''
+let neapiRefreshing = null
+const refreshNeapiKey = (version) => {
+  if (!neapiRefreshing) {
+    neapiRefreshing = registerNeapikey({ version, behavior: 'update' }, null)
+      .catch((error) => console.log('[ERR]', error))
+      .finally(() => {
+        neapiRefreshing = null
+      })
+  }
+  return neapiRefreshing
+}
 
 // 预先定义osMap
 const osMap = {
@@ -109,9 +133,9 @@ const userAgentMap = {
       'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
   },
   api: {
-    pc: 'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.0.18.203152',
+    pc: 'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36 Chrome/91.0.4472.164 NeteaseMusicDesktop/3.1.29.205117',
     android:
-      'NeteaseMusic/9.1.65.240927161425(9001065);Dalvik/2.1.0 (Linux; U; Android 14; 23013RK75C Build/UKQ1.230804.001)',
+      'NeteaseMusic/9.5.61.260802021928(9005061);Dalvik/2.1.0 (Linux; U; Android 12; HBN-AL00 Build/cd737a2.0)',
     iphone: 'NeteaseMusic 9.0.90/5038 (iPhone; iOS 16.2; zh_CN)',
   },
 }
@@ -119,7 +143,9 @@ const userAgentMap = {
 // 预先定义常量
 const DOMAIN = APP_CONF.domain
 const API_DOMAIN = APP_CONF.apiDomain
+const EAPI_DOMAIN = APP_CONF.eapiDomain
 const XEAPI_DOMAIN = APP_CONF.xeapiDomain
+const NEAPI_DOMAIN = APP_CONF.neapiDomain
 const ENCRYPT_RESPONSE = APP_CONF.encryptResponse
 const SPECIAL_STATUS_CODES = new Set([201, 302, 400, 502, 800, 801, 802, 803])
 
@@ -132,7 +158,7 @@ const chooseUserAgent = (crypto, uaType = 'pc') => {
 }
 
 // cookie处理
-const processCookieObject = (cookie, uri, options) => {
+const processCookieObject = (cookie, crypto) => {
   const _ntes_nuid = CryptoJS.lib.WordArray.random(32).toString()
   const os = osMap[cookie.os] || osMap['pc']
 
@@ -145,32 +171,24 @@ const processCookieObject = (cookie, uri, options) => {
     WNMCID: cookie.WNMCID || WNMCID,
     WEVNSM: cookie.WEVNSM || '1.0.0',
     osver: cookie.osver || os.osver,
-    deviceId: cookie.deviceId || cookie.sDeviceId || global.deviceId,
+    deviceId: cookie.deviceId || global.deviceId,
     os: cookie.os || os.os,
     channel: cookie.channel || os.channel,
     appver: cookie.appver || os.appver,
   }
 
-  if (uri.indexOf('login') === -1) {
-    processedCookie['NMTID'] = CryptoJS.lib.WordArray.random(16).toString()
+  // 服务端下发条件为不带NMTID请求任意eapi加密方式接口
+  if (cookie.NMTID) {
+    processedCookie['NMTID'] = cookie.NMTID
+  } else if (NMTID) {
+    processedCookie['NMTID'] = NMTID
+  } else if (NMTID_RETRIES_LEFT <= 0 || crypto !== 'eapi') {
+    processedCookie['NMTID'] =
+      '00O' + CryptoJS.lib.WordArray.random(19).toString()
   }
 
   if (!processedCookie.MUSIC_U) {
-    // 如果 cookie 中没有 MUSIC_U，尝试从环境变量获取
-    // _skipEnvCookie 为 true 时跳过（防止登录路由泄露配置的 MUSIC_U）
-    if (!(options && options._skipEnvCookie)) {
-      const envCookie = process.env.NETEASE_COOKIE
-      if (envCookie) {
-        const { cookieToJson } = require('./index')
-        const parsed = cookieToJson(envCookie)
-        if (parsed.MUSIC_U) {
-          processedCookie.MUSIC_U = parsed.MUSIC_U
-        }
-      }
-    }
-    if (!processedCookie.MUSIC_U) {
-      processedCookie.MUSIC_A = processedCookie.MUSIC_A || anonymous_token
-    }
+    processedCookie.MUSIC_A = processedCookie.MUSIC_A || anonymous_token
   }
 
   return processedCookie
@@ -197,11 +215,29 @@ const generateRequestId = () => {
     .padStart(4, '0')}`
 }
 
-const createRequest = (uri, data, options) => {
+const createRequest = async (uri, data, options) => {
+  let token = ''
+  switch (options.checkToken) {
+    case 'v2':
+      // 每次实时获取反作弊 token，不缓存
+      token = await antiCheatTokenV2()
+      break
+    case 'v3':
+      // 每次实时获取反作弊 token，不缓存
+      token = await antiCheatTokenV3()
+      break
+  }
+
   return new Promise((resolve, reject) => {
     // 变量声明和初始化
     const headers = options.headers ? { ...options.headers } : {}
     const ip = options.realIP || options.ip || ''
+
+    // 加密方式选择
+    let crypto = options.crypto
+    if (crypto === '') {
+      crypto = APP_CONF.encrypt ? 'eapi' : 'api'
+    }
 
     // IP头设置
     if (ip) {
@@ -209,54 +245,24 @@ const createRequest = (uri, data, options) => {
       headers['X-Forwarded-For'] = ip
     }
 
-    let cookie = options.cookie || {}
+    let cookie = hasCookie(options.cookie)
+      ? options.cookie
+      : getCookieHeader(options.headers)
+    if (!hasCookie(cookie)) cookie = {}
     if (typeof cookie === 'string') {
       cookie = cookieToJson(cookie)
     }
 
     if (typeof cookie === 'object') {
-      cookie = processCookieObject(cookie, uri, options)
+      cookie = processCookieObject(cookie, crypto)
+      Object.keys(headers).forEach((name) => {
+        if (name.toLowerCase() === 'cookie') delete headers[name]
+      })
       headers['Cookie'] = cookieObjToString(cookie)
-    }
-    // DEBUG: 只打印存在性与长度，不打印凭证内容
-    if (process.env.DEBUG_URL) {
-      console.log(
-        '[DEBUG request] uri:',
-        uri,
-        'crypto:',
-        options.crypto,
-        'cookie has MUSIC_U:',
-        headers['Cookie'] ? headers['Cookie'].includes('MUSIC_U=') : false,
-      )
-      if (uri.indexOf('song/enhance/player/url') !== -1) {
-        console.log(
-          '[DEBUG request] raw NETEASE_COOKIE:',
-          maskSecret(process.env.NETEASE_COOKIE),
-        )
-        console.log('[DEBUG request] parsed WM_TID:', maskSecret(cookie.WM_TID))
-        console.log(
-          '[DEBUG request] parsed sDeviceId:',
-          maskSecret(cookie.sDeviceId),
-        )
-        console.log(
-          '[DEBUG request] parsed deviceId:',
-          maskSecret(cookie.deviceId),
-        )
-        console.log(
-          '[DEBUG weapi] after processCookieObject, MUSIC_U in cookie:',
-          cookie.MUSIC_U ? 'exists len=' + cookie.MUSIC_U.length : 'MISSING',
-        )
-      }
     }
     let url = ''
     let encryptData = ''
-    let crypto = options.crypto
     const csrfToken = cookie['__csrf'] || ''
-
-    // 加密方式选择
-    if (crypto === '') {
-      crypto = APP_CONF.encrypt ? 'eapi' : 'api'
-    }
 
     const answer = { status: 500, body: {}, cookie: [] }
 
@@ -268,31 +274,16 @@ const createRequest = (uri, data, options) => {
           : ENCRYPT_RESPONSE,
     )
     // 根据加密方式处理
-    if (process.env.DEBUG_URL) {
-      console.log('[DEBUG request] crypto switch, crypto:', crypto, 'uri:', uri)
-    }
     switch (crypto) {
       case 'weapi':
-        if (process.env.DEBUG_URL) {
-          console.log(
-            '[DEBUG weapi] START, domain:',
-            options.domain,
-            'DOMAIN:',
-            DOMAIN,
-          )
-        }
         headers['Referer'] = options.domain || DOMAIN
         headers['User-Agent'] = options.ua || chooseUserAgent('weapi')
         data.csrf_token = csrfToken
+        if (options.checkToken) {
+          headers['X-antiCheatToken'] = token
+        }
         encryptData = encrypt.weapi(data)
         url = (options.domain || DOMAIN) + '/weapi/' + uri.substr(5)
-        if (process.env.DEBUG_URL) {
-          console.log('[DEBUG weapi] FINAL url:', url)
-          console.log(
-            '[DEBUG weapi] FINAL cookie:',
-            maskSecret(headers['Cookie']),
-          )
-        }
         break
 
       case 'linuxapi':
@@ -329,6 +320,9 @@ const createRequest = (uri, data, options) => {
         headers['x-sdeviceid'] = cookie.sDeviceId || cookie.deviceId
         headers['x-buildver'] = xeapiBuildver
         if (cookie.MUSIC_U) headers['x-music-u'] = cookie.MUSIC_U
+        if (options.checkToken) {
+          headers['X-antiCheatToken'] = token
+        }
         const xeapiCookie = {
           ...cookie,
           os: xeapiOs,
@@ -352,6 +346,47 @@ const createRequest = (uri, data, options) => {
         })
         break
 
+      case 'neapi':
+        const neapiKey = loadNeapiKey()
+        if (!neapiKey) {
+          throw new Error('neapi config is missing')
+        }
+        // 超过 circleTime 就后台刷新，本次仍用手上的配置
+        if (now() - neapiKey.fetchedAt >= neapiKey.circleTime) {
+          refreshNeapiKey(neapiKey.version)
+        }
+        const neapiCookie = {
+          osver: cookie.osver,
+          deviceId: cookie.deviceId,
+          os: cookie.os,
+          appver: cookie.appver,
+          versioncode: cookie.versioncode || '140',
+          mobilename: cookie.mobilename || '',
+          buildver: cookie.buildver || now().toString().substr(0, 10),
+          resolution: cookie.resolution || '1920x1080',
+          __csrf: csrfToken,
+          channel: cookie.channel,
+          requestId: generateRequestId(),
+        }
+        if (cookie.MUSIC_U) neapiCookie['MUSIC_U'] = cookie.MUSIC_U
+        if (cookie.MUSIC_A) neapiCookie['MUSIC_A'] = cookie.MUSIC_A
+        headers['Cookie'] = createHeaderCookie(neapiCookie)
+        headers['User-Agent'] = options.ua || chooseUserAgent('api', 'android')
+        headers['content-type'] =
+          'application/x-www-form-urlencoded;charset=utf-8'
+        // 服务端按 X-ER 选密钥，配置过期时由下面的 777/999 分支重拉并重试
+        headers['X-ER'] = String(neapiKey.version)
+        if (neapiUserStatus) headers['X-USER-STATUS'] = neapiUserStatus
+
+        const neapiBody = { ...data }
+        delete neapiBody.e_r
+        encryptData = encrypt.neapi(
+          new URLSearchParams(neapiBody).toString(),
+          neapiKey,
+        )
+        url = (options.domain || NEAPI_DOMAIN) + '/neapi/' + uri.substr(5)
+        break
+
       case 'eapi':
       case 'api':
         // header创建
@@ -367,14 +402,13 @@ const createRequest = (uri, data, options) => {
           __csrf: csrfToken,
           channel: cookie.channel,
           requestId: generateRequestId(),
-          ...(options.checkToken
-            ? { 'X-antiCheatToken': APP_CONF.checkToken }
-            : {}),
           // clientSign: APP_CONF.clientSign,
         }
 
         if (cookie.MUSIC_U) header['MUSIC_U'] = cookie.MUSIC_U
         if (cookie.MUSIC_A) header['MUSIC_A'] = cookie.MUSIC_A
+        if (options.checkToken) header['X-antiCheatToken'] = token
+        if (crypto === 'eapi' && cookie.NMTID) header['NMTID'] = cookie.NMTID
 
         headers['Cookie'] = createHeaderCookie(header)
         headers['User-Agent'] =
@@ -388,7 +422,7 @@ const createRequest = (uri, data, options) => {
           data.header = header
 
           encryptData = encrypt.eapi(uri, data)
-          url = (options.domain || API_DOMAIN) + '/eapi/' + uri.substr(5)
+          url = (options.domain || EAPI_DOMAIN) + '/eapi/' + uri.substr(5)
         } else if (crypto === 'api') {
           url = (options.domain || API_DOMAIN) + uri
           encryptData = data
@@ -399,60 +433,32 @@ const createRequest = (uri, data, options) => {
         console.log('[ERR]', 'Unknown Crypto:', crypto)
         break
     }
+    const use_e_r = (crypto === 'eapi' || crypto === 'weapi') && data.e_r
+    const use_xeapi = crypto === 'xeapi'
+    const use_neapi = crypto === 'neapi'
+
     // settings创建
     let settings = {
       method: 'POST',
       url: url,
       headers: headers,
-      data: new URLSearchParams(encryptData).toString(),
-      httpAgent: sharedHttpAgent,
-      httpsAgent: sharedHttpsAgent,
-      // 关键：无 timeout 时请求会无限挂起（Vercel 函数被拖到整体超时才返回），
-      // 导致音乐加载"特别慢"。设 10s 超时快速失败，配合上游容灾/重试。
-      timeout: 10000,
+      // neapi 的请求体就是容器本身，不是表单字段
+      data: use_neapi
+        ? encryptData
+        : new URLSearchParams(encryptData).toString(),
+      httpAgent: createHttpAgent(),
+      httpsAgent: createHttpsAgent(),
     }
 
-    // DEBUG: 完整 cookie 属于登录凭证，只打长度
-    if (
-      process.env.DEBUG_URL &&
-      uri.indexOf('song/enhance/player/url') !== -1
-    ) {
-      console.log(
-        '[DEBUG weapi sending] cookie:',
-        maskSecret(headers['Cookie']),
-      )
-      console.log('[DEBUG weapi sending] User-Agent:', headers['User-Agent'])
+    // 自定义超时
+    if (options.timeout > 0) {
+      settings.timeout = options.timeout
     }
 
     // 使用返回值加密
-    const use_e_r = (crypto === 'eapi' || crypto === 'weapi') && data.e_r
-    const use_xeapi = crypto === 'xeapi'
-    if (use_e_r || use_xeapi) {
+    if (use_e_r || use_xeapi || use_neapi) {
       settings.encoding = null
       settings.responseType = 'arraybuffer'
-    }
-    // DEBUG: for song_url
-    if (
-      process.env.DEBUG_URL &&
-      uri.indexOf('song/enhance/player/url') !== -1
-    ) {
-      console.log('[DEBUG weapi] use_e_r:', use_e_r, 'use_xeapi:', use_xeapi)
-      console.log('[DEBUG weapi] data.e_r:', data.e_r)
-      console.log('[DEBUG weapi] final url being requested:', url)
-      console.log(
-        '[DEBUG weapi] final headers.Cookie length:',
-        headers.Cookie ? headers.Cookie.length : 0,
-      )
-      // 只打印是否存在与长度，不打印 MUSIC_U 值
-      if (headers.Cookie) {
-        const musicU = headers.Cookie.split(';').find((s) =>
-          s.trim().startsWith('MUSIC_U='),
-        )
-        console.log(
-          '[DEBUG weapi] MUSIC_U:',
-          musicU ? maskSecret(musicU.split('=')[1]) : 'NOT FOUND',
-        )
-      }
     }
 
     // 代理处理
@@ -490,54 +496,63 @@ const createRequest = (uri, data, options) => {
       settings.proxy = false
     }
     // console.log(settings.headers);
-    if (process.env.DEBUG_URL) {
-      console.log(
-        '[DEBUG axios] about to make request, url:',
-        settings.url ? settings.url.substring(0, 80) : 'unknown',
-      )
-    }
     axios(settings)
-      .then((res) => {
+      .then(async (res) => {
         const body = res.data
-        // DEBUG: for song_url
+        const setCookies = res.headers['set-cookie'] || []
+
+        const cleanCookie = (x) => x.replace(/\s*Domain=[^(;|$)]+;*/, '')
+
+        // 仅对真正未携带 NMTID 的探测请求采集并消耗重试次数
         if (
-          process.env.DEBUG_URL &&
-          uri.indexOf('song/enhance/player/url') !== -1
+          crypto === 'eapi' &&
+          !NMTID &&
+          NMTID_RETRIES_LEFT > 0 &&
+          !cookie.NMTID
         ) {
-          console.log(
-            '[DEBUG weapi raw response] full body:',
-            JSON.stringify(body).substring(0, 500),
-          )
-          console.log('[DEBUG weapi response status]:', res.status)
-          console.log(
-            '[DEBUG weapi response headers]:',
-            // 响应头里的 set-cookie 等价于凭证，打码后再输出
-            JSON.stringify({
-              ...res.headers,
-              'set-cookie': res.headers['set-cookie']
-                ? `[${res.headers['set-cookie'].length} 条，已隐藏]`
-                : undefined,
-            }).substring(0, 200),
-          )
+          NMTID_RETRIES_LEFT--
+          answer.cookie = (
+            typeof res.headers['set-cookie'] === 'string'
+              ? [res.headers['set-cookie']]
+              : res.headers['set-cookie'] || []
+          ).map((x) => {
+            const cleaned = cleanCookie(x)
+            const match = x.match(/(?:^|;\s*)NMTID=([^;]+)/)
+            if (match) {
+              //不需要处理竞争, 官方客户端真实操作
+              NMTID = match[1]
+            }
+            return cleaned
+          })
+        } else {
+          answer.cookie = setCookies.map(cleanCookie)
         }
-        answer.cookie = (res.headers['set-cookie'] || []).map((x) =>
-          x.replace(/\s*Domain=[^(;|$)]+;*/, ''),
-        )
+
+        // 空值同样要记下来，否则状态恢复后会一直带着上一次的值
+        const userStatus = res.headers['x-user-status'] || ''
+        if (use_neapi) {
+          neapiUserStatus = userStatus
+          if (
+            (userStatus === '777' || userStatus === '999') &&
+            !options.neapiRetried
+          ) {
+            // 配置已轮换：刷新后重试一次
+            await refreshNeapiKey(loadNeapiKey().version)
+            try {
+              resolve(
+                await createRequest(uri, data, {
+                  ...options,
+                  neapiRetried: true,
+                }),
+              )
+            } catch (error) {
+              reject(error)
+            }
+            return
+          }
+        }
 
         // debug: 统一注释块，需要时取消注释查看请求/返回的原始密文
-
-        // DEBUG: for song_url
-        if (
-          process.env.DEBUG_URL &&
-          uri.indexOf('song/enhance/player/url') !== -1
-        ) {
-          console.log(
-            '[DEBUG weapi raw body] type:',
-            typeof body,
-            'isBuffer:',
-            Buffer.isBuffer(body),
-          )
-        }
 
         // logger.debug(`[${crypto}]`, uri)
         // logger.debug(`[${crypto}] encrypted data:`, JSON.stringify(encryptData))
@@ -555,6 +570,11 @@ const createRequest = (uri, data, options) => {
               xeapiSessionKey = res.headers['x-encr-sskey']
             }
             answer.body = encrypt.xeapiResDecrypt(Buffer.from(body))
+          } else if (use_neapi) {
+            answer.body = encrypt.neapiResDecrypt(
+              Buffer.from(body).toString(),
+              loadNeapiKey(),
+            )
           } else if (use_e_r) {
             answer.body = encrypt.eapiResDecrypt(
               body.toString('hex').toUpperCase(),
@@ -563,25 +583,6 @@ const createRequest = (uri, data, options) => {
           } else {
             answer.body =
               typeof body === 'object' ? body : parse(body.toString())
-          }
-
-          // DEBUG: print response for weapi
-          if (
-            process.env.DEBUG_URL &&
-            uri.indexOf('song/enhance/player/url') !== -1
-          ) {
-            console.log(
-              '[DEBUG weapi response] code:',
-              answer.body.code,
-              'data[0].url:',
-              answer.body.data
-                ? answer.body.data[0]
-                  ? answer.body.data[0].url
-                    ? 'exists'
-                    : 'null'
-                  : 'no data'
-                : 'no data array',
-            )
           }
 
           if (answer.body.code) {

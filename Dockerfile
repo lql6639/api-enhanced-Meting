@@ -4,17 +4,23 @@ RUN apk add --no-cache tini
 
 ENV NODE_ENV=production
 
+# pnpm 版本与 CI（.github/workflows/ci-check.yml）保持一致，
+# 确保 --frozen-lockfile 在两边用同一套解析规则校验 lockfile
+RUN npm install -g pnpm@11
+
+USER node
+
 WORKDIR /app
 
-# 先装依赖，利用层缓存：只有 package.json 变化才重新安装。
-# 仓库未跟踪 lockfile（pnpm-lock.yaml 在 .gitignore 里），因此不能用 ci/frozen-lockfile。
-COPY --chown=node:node package.json ./
-RUN npm install --omit=dev --no-audit --no-fund
+# 先装依赖，利用层缓存：只有 manifest/lockfile 变化才重新安装。
+# 必需文件一次拷齐，否则 --frozen-lockfile 找不到 lockfile 会报错。
+COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# --prod 模式下 husky 不会被安装，prepare 脚本会因找不到 husky 而失败，
+# 故显式跳过生命周期脚本；本项目生产运行也不依赖任何 postinstall 步骤。
+RUN pnpm install --frozen-lockfile --prod --ignore-scripts
 
 # 再拷代码（.dockerignore 已排除本地 node_modules，不会覆盖上面的安装结果）
 COPY --chown=node:node . ./
-
-USER node
 
 EXPOSE 3000
 

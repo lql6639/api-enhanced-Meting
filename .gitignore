@@ -1,7 +1,6 @@
-.DS_Store
 node_modules
+.DS_Store
 *.log
-.idea
 .vscode
 .history
 examples/moddef.json
@@ -11,7 +10,7 @@ anonymous_token
 .env
 .env.local
 IFLOW.md
+precompiled
 data/api_stats.json
 data/meting_stats.json
-pnpm-lock.yaml
 package-lock.json

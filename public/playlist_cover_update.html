@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="docs/netease.png">
   <title>歌单封面上传</title>
   <style>
     * {
@@ -247,7 +248,7 @@
     }
 
     // 监听歌单ID输入变化
-    playlistIdInput.addEventListener('input', function() {
+    playlistIdInput.addEventListener('input', function () {
       loadPlaylistCover()
     })
 
@@ -309,11 +310,11 @@
               height: this.height,
             })
           }
-          image.onerror = function() {
+          image.onerror = function () {
             reject(new Error('图片加载失败'))
           }
         }
-        reader.onerror = function() {
+        reader.onerror = function () {
           reject(new Error('文件读取失败'))
         }
       })

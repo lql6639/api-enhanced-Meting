@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="docs/netease.png">
   <title>更新头像</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
@@ -218,7 +219,7 @@
       const fileInput = document.querySelector('input[type="file"]');
       const avatarWrapper = document.getElementById('avatarWrapper');
 
-      fileInput.addEventListener('change', function(e) {
+      fileInput.addEventListener('change', function (e) {
         const file = this.files[0];
         if (file) {
           upload(file);
@@ -283,20 +284,20 @@
       return new Promise((resolve, reject) => {
         let reader = new FileReader();
         reader.readAsDataURL(file);
-        reader.onload = function(theFile) {
+        reader.onload = function (theFile) {
           let image = new Image();
           image.src = theFile.target.result;
-          image.onload = function() {
+          image.onload = function () {
             resolve({
               width: this.width,
               height: this.height,
             });
           };
-          image.onerror = function() {
+          image.onerror = function () {
             reject(new Error('图片加载失败'));
           };
         };
-        reader.onerror = function() {
+        reader.onerror = function () {
           reject(new Error('文件读取失败'));
         };
       });
@@ -306,7 +307,7 @@
       const toast = document.getElementById('toast');
       toast.textContent = message;
       toast.className = `toast ${type}`;
-      
+
       requestAnimationFrame(() => {
         toast.classList.add('show');
       });

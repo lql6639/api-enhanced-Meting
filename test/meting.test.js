@@ -254,15 +254,24 @@ describe('meting 兼容层 /meting', () => {
       assert.ok(String(artistRes.data).length > 0)
     })
 
-    it('type=url 匿名可取到 128k 直链（302）', async () => {
+    it('type=url 匿名可取到 128k 直链（302），版权变更时明确 404', async () => {
       const res = await get('/meting', {
         server: 'tencent',
         type: 'url',
         id: TENCENT_MID,
       })
-      assert.strictEqual(res.status, 302)
-      assert.ok(/^https:\/\//.test(res.headers.location))
-      assert.ok(/\.mp3\?/.test(res.headers.location))
+      // 固定 MID 的版权/VIP 状态由 QQ 音乐侧决定，随时可能从可播变成受限；
+      // 只要不是 500，并且结果形态合理就算通过
+      assert.ok(
+        res.status === 302 || res.status === 404,
+        `unexpected status ${res.status}: ${JSON.stringify(res.data)}`,
+      )
+      if (res.status === 302) {
+        assert.ok(/^https:\/\//.test(res.headers.location))
+        assert.ok(/\.mp3\?/.test(res.headers.location))
+      } else {
+        assert.strictEqual(res.data.reason, 'vip')
+      }
     })
 
     it('type=pic 指向 y.gtimg.cn 封面', async () => {

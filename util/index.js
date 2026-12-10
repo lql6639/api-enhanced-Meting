@@ -80,25 +80,8 @@ const keys = Object.keys
 const encode = encodeURIComponent
 
 /**
- * 敏感值打码：只暴露长度，绝不暴露内容。
- *
- * DEBUG 日志里打印 cookie / MUSIC_U / WM_TID 这类凭证时一律走这个函数，
- * 避免调试开关打开后把账号登录态写进 stdout、日志文件或第三方日志采集。
- *
- * @param {string} value
- * @returns {string} 例如 ***（len=331）；空值返回 MISSING
- */
-function maskSecret(value) {
-  if (!value) return 'MISSING'
-  return `***（len=${String(value).length}）`
-}
-
-/**
- * URL 里的凭证查询参数打码。
- *
- * 调用方可以用 ?cookie=MUSIC_U=xxx 传登录态（/meting 支持），
- * 直接记录 originalUrl 会把整段 token 写进日志。
- *
+ * 脱敏 URL 中的敏感 query（cookie/token/key 等）。
+ * /meting 支持 ?cookie=MUSIC_U=xxx 传登录态，直接记录 originalUrl 会把整段 token 写进日志。
  * @param {string} url
  * @returns {string} 例如 /meting?type=url&id=1&cookie=***
  */
@@ -110,9 +93,7 @@ function maskUrlSecrets(url) {
 }
 
 module.exports = {
-  maskSecret,
   maskUrlSecrets,
-
   toBoolean(val) {
     if (typeof val === 'boolean') return val
     if (val === '') return val
@@ -127,13 +108,40 @@ module.exports = {
     // 优化：使用for循环替代forEach，性能更好
     for (let i = 0, len = cookieArr.length; i < len; i++) {
       let item = cookieArr[i]
-      let arr = item.split('=')
-      // 优化：使用严格等于
-      if (arr.length === 2) {
-        obj[arr[0].trim()] = arr[1].trim()
+      let separator = item.indexOf('=')
+      // 只按第一个等号拆分，保留 Cookie 值中的等号
+      if (separator > 0) {
+        obj[item.slice(0, separator).trim()] = item.slice(separator + 1).trim()
       }
     }
     return obj
+  },
+
+  hasCookie(cookie) {
+    if (typeof cookie === 'string') return cookie.length > 0
+    return (
+      cookie !== null &&
+      typeof cookie === 'object' &&
+      Object.keys(cookie).length > 0
+    )
+  },
+
+  getCookieHeader(headers) {
+    if (!headers || typeof headers !== 'object') return ''
+
+    if (typeof headers.get === 'function') {
+      const cookie = headers.get('cookie')
+      if (typeof cookie === 'string') return cookie
+    }
+
+    const headerName = Object.keys(headers).find(
+      (name) => name.toLowerCase() === 'cookie',
+    )
+    if (!headerName) return ''
+
+    const cookie = headers[headerName]
+    if (Array.isArray(cookie)) return cookie.join('; ')
+    return typeof cookie === 'string' ? cookie : ''
   },
 
   cookieObjToString(cookie) {
@@ -141,24 +149,10 @@ module.exports = {
     const cookieKeys = keys(cookie)
     const result = []
 
-    // DEBUG（只打长度，不打凭证内容）
-    if (
-      process.env.DEBUG_COOKIE &&
-      cookie.MUSIC_U &&
-      cookie.MUSIC_U.length > 100
-    ) {
-      console.log(
-        '[DEBUG cookieObjToString] MUSIC_U exists, WM_TID:',
-        maskSecret(cookie.WM_TID),
-      )
-    }
-
     // 优化：使用for循环和预分配数组
-    // 注意：cookie 值已经是 URL-encoded 的原始格式，不需要再次编码
     for (let i = 0, len = cookieKeys.length; i < len; i++) {
       const key = cookieKeys[i]
-      // cookie key 需要编码，value 不需要（已经是原始格式）
-      result[i] = `${encode(key)}=${cookie[key]}`
+      result[i] = `${encode(key)}=${encode(cookie[key])}`
     }
 
     return result.join('; ')
@@ -272,6 +266,8 @@ const cookieToJsonOptimized = (function() {
 // 用于从cookie字符串中获取指定值的辅助函数
 function getCookieValue(cookieStr, name) {
   if (!cookieStr) return ''
+
+  if (typeof cookieStr === 'object') return cookieStr[name] || ''
 
   const cookies = '; ' + cookieStr
   const parts = cookies.split('; ' + name + '=')

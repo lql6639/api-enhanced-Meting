@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="docs/netease.png">
   <title>登录</title>
   <style>
     * {
@@ -202,13 +203,13 @@
     }
 
     // 支持回车登录
-    document.getElementById('password').addEventListener('keypress', function(e) {
+    document.getElementById('password').addEventListener('keypress', function (e) {
       if (e.key === 'Enter') {
         handleLogin()
       }
     })
 
-    document.getElementById('phone').addEventListener('keypress', function(e) {
+    document.getElementById('phone').addEventListener('keypress', function (e) {
       if (e.key === 'Enter') {
         document.getElementById('password').focus()
       }
