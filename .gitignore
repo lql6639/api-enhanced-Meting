@@ -7,7 +7,6 @@ examples/moddef.json
 bin
 anonymous_token
 .vercel
-.env
 .env.local
 IFLOW.md
 precompiled

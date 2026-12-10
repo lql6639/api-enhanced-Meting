@@ -41,6 +41,55 @@ const COMM = { ct: '19', cv: '1859', uin: '0' }
 const TIMEOUT = 10000
 
 /**
+ * 把 cookie 归一化成 `k=v; k2=v2` 字符串。
+ *
+ * server.js 会把请求里的 cookie 字符串解析成对象再往下传，而 QQ 音乐的接口
+ * 只认 Cookie 请求头（字符串）。不转的话对象会被序列化成 "[object Object]"，
+ * 既取不到 uin，也带不上 qm_keyst —— 填了 cookie 等于没填。
+ *
+ * @param {string|object} cookie
+ * @returns {string}
+ */
+function cookieToString(cookie) {
+  if (!cookie) return ''
+  if (typeof cookie === 'string') return cookie.trim()
+  if (typeof cookie === 'object') {
+    return Object.keys(cookie)
+      .filter((k) => cookie[k] != null && cookie[k] !== '')
+      .map((k) => `${k}=${cookie[k]}`)
+      .join('; ')
+  }
+  return ''
+}
+
+// QQ 音乐的登录凭据特征（与网易云的 MUSIC_U 完全不同）
+const QQ_COOKIE_RE = /(?:^|;\s*)(?:qm_keyst|qqmusic_key|uin|p_uin)=/
+
+/**
+ * 解析用于 QQ 音乐请求的 cookie。
+ *
+ * 优先级：
+ *  1. 请求里显式携带 QQ 音乐凭据（含 qm_keyst / uin 等）—— 可多账号隔离
+ *  2. 环境变量 TENCENT_COOKIE —— 只配一次，线上/自建部署推荐
+ *  3. 空 —— 匿名，128k 可播，VIP/版权曲拿不到 purl
+ *
+ * 注意：QQ 音乐的 cookie 与网易云的 MUSIC_U 不通用，不要拿 NETEASE_COOKIE 复用。
+ *
+ * @param {string|object} cookie 请求里的 cookie（可能是对象）
+ * @returns {string}
+ */
+function resolveCookie(cookie) {
+  const fromRequest = cookieToString(cookie)
+  if (fromRequest && QQ_COOKIE_RE.test(fromRequest)) return fromRequest
+
+  const fromEnv = String(process.env.TENCENT_COOKIE || '').trim()
+  if (fromEnv) return fromEnv
+
+  // 请求里带了但不是 QQ 凭据：宁可匿名，也不要把网易云 cookie 发给腾讯
+  return fromRequest && !QQ_COOKIE_RE.test(fromRequest) ? '' : fromRequest
+}
+
+/**
  * 从 cookie 里取已登录的 QQ 号，用于申请高码率。
  * 匿名时返回 '0'，行为与网页未登录一致（128k）。
  *
@@ -48,8 +97,9 @@ const TIMEOUT = 10000
  * @returns {string}
  */
 function uinFromCookie(cookie) {
-  if (!cookie) return '0'
-  const m = /(?:^|;\s*)(?:uin|p_uin)=o?(\d{5,12})/.exec(String(cookie))
+  const text = cookieToString(cookie)
+  if (!text) return '0'
+  const m = /(?:^|;\s*)(?:uin|p_uin)=o?(\d{5,12})/.exec(text)
   return m ? m[1] : '0'
 }
 
@@ -58,7 +108,8 @@ function headers(cookie, referer) {
     'User-Agent': UA,
     Referer: referer || 'https://y.qq.com/',
   }
-  if (cookie) h.Cookie = cookie
+  const text = cookieToString(cookie)
+  if (text) h.Cookie = text
   return h
 }
 
@@ -641,7 +692,8 @@ function buildItem(song, opts) {
  * @returns {Promise<{status: number, body: any, redirectUrl?: string}>}
  */
 async function handleMeting(type, id, query, opts) {
-  const cookie = query.cookie || ''
+  // QQ 音乐凭据：请求里带 qm_keyst/uin 就用请求的，否则回落到环境变量 TENCENT_COOKIE
+  const cookie = resolveCookie(query.cookie)
   const mid = String(id)
 
   switch (type) {

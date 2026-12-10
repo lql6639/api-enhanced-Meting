@@ -20,6 +20,7 @@ const createOption = require('../util/option.js')
 const logger = require('../util/logger.js')
 const stats = require('../util/stats')
 const tencent = require('../util/meting-tencent')
+const { withMetingCache } = require('../util/metingCache')
 const {
   formatArtist,
   mergeLyric,
@@ -178,7 +179,7 @@ async function handleSearch(query, request, opts) {
   return { status: 200, body: JSON.stringify(filtered) }
 }
 
-module.exports = async (query, request) => {
+async function handleMeting(query, request) {
   if (process.env.DEBUG_METING) {
     console.log(
       '[DEBUG meting module] START, type:',
@@ -395,3 +396,10 @@ module.exports = async (query, request) => {
     }
   }
 }
+
+/**
+ * 对外出口：包一层进程内缓存。
+ * 只减少回源次数，响应头（Cache-Control 等）仍由 server.js 决定，语义不变。
+ */
+module.exports = (query, request) =>
+  withMetingCache(query, () => handleMeting(query, request))
