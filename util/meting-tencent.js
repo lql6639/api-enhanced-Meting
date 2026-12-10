@@ -18,6 +18,7 @@
 
 const axios = require('axios')
 const logger = require('./logger')
+const cookieSource = require('./cookieSource')
 const { mergeLyric, buildMetingUrl } = require('./meting')
 
 const MUSICU = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
@@ -72,24 +73,36 @@ const QQ_COOKIE_RE = /(?:^|;\s*)(?:qm_keyst|qqmusic_key|uin|p_uin)=/
  *
  * 优先级：
  *  1. 请求里显式携带 QQ 音乐凭据（含 qm_keyst / uin 等）—— 可多账号隔离
- *  2. 环境变量 TENCENT_COOKIE —— 只配一次，线上/自建部署推荐
- *  3. 空 —— 匿名，128k 可播，VIP/版权曲拿不到 purl
+ *  2. 环境变量 TENCENT_COOKIE —— 显式配置优先，便于自建部署指定账号
+ *  3. 远程接口（COOKIE_API_URL，默认 server.lovlin.cn）—— 线上主渠道，
+ *  4. 空 —— 匿名，128k 可播，VIP/版权曲拿不到 purl
  *
  * 注意：QQ 音乐的 cookie 与网易云的 MUSIC_U 不通用，不要拿 NETEASE_COOKIE 复用。
  *
  * @param {string|object} cookie 请求里的 cookie（可能是对象）
- * @returns {string}
+ * @returns {Promise<string>}
  */
-function resolveCookie(cookie) {
+async function resolveCookie(cookie) {
   const fromRequest = cookieToString(cookie)
   if (fromRequest && QQ_COOKIE_RE.test(fromRequest)) return fromRequest
 
   const fromEnv = String(process.env.TENCENT_COOKIE || '').trim()
   if (fromEnv) return fromEnv
 
+  const fromRemote = await cookieSource.get()
+  if (fromRemote) return fromRemote
+
   // 请求里带了但不是 QQ 凭据：宁可匿名，也不要把网易云 cookie 发给腾讯
-  return fromRequest && !QQ_COOKIE_RE.test(fromRequest) ? '' : fromRequest
+  return ''
 }
+
+/**
+ * 预热远程 cookie（供 /meting 在计算缓存键前调用）。
+ * 让缓存键能带上真实 cookie 摘要，换号后旧结果立即失效。
+ *
+ * @returns {Promise<string>}
+ */
+const ensureCookie = () => cookieSource.get()
 
 /**
  * 从 cookie 里取已登录的 QQ 号，用于申请高码率。
@@ -694,8 +707,9 @@ function buildItem(song, opts) {
  * @returns {Promise<{status: number, body: any, redirectUrl?: string}>}
  */
 async function handleMeting(type, id, query, opts) {
-  // QQ 音乐凭据：请求里带 qm_keyst/uin 就用请求的，否则回落到环境变量 TENCENT_COOKIE
-  const cookie = resolveCookie(query.cookie)
+  // QQ 音乐凭据：请求里带 qm_keyst/uin 就用请求的，否则依次回落到
+  // 远程接口（线上主渠道）和 TENCENT_COOKIE（保底）
+  const cookie = await resolveCookie(query.cookie)
   const mid = String(id)
 
   switch (type) {
@@ -792,4 +806,6 @@ module.exports = {
   searchSongs,
   unblockByQQSong,
   findNeteaseId,
+  resolveCookie,
+  ensureCookie,
 }

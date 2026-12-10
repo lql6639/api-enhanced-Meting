@@ -14,6 +14,7 @@
  */
 
 const crypto = require('crypto')
+const cookieSource = require('./cookieSource')
 
 // 各 type 的缓存时长（秒）
 const TTL_BY_TYPE = {
@@ -55,8 +56,9 @@ const cookieDigest = (cookie) => {
  * 缓存键必须覆盖所有影响结果的参数，否则会把 A 的查询结果发给 B。
  * 版本前缀用于将来语义变更时一次性作废旧条目。
  *
- * 腾讯数据源还会回落到环境变量 TENCENT_COOKIE，切换账号后旧结果必须立即失效，
- * 因此把它的摘要也算进 key（否则换 cookie 后 TTL 内仍返回上一个账号的结果）。
+ * 腾讯数据源还会回落到远程 cookie / 环境变量 TENCENT_COOKIE，切换账号后旧结果
+ * 必须立即失效，因此把实际生效 cookie 的摘要也算进 key（否则换 cookie 后 TTL 内
+ * 仍返回上一个账号的结果）。
  */
 const buildKey = (query) =>
   [
@@ -72,7 +74,7 @@ const buildKey = (query) =>
     query.search_type == null ? '' : query.search_type,
     cookieDigest(query.cookie),
     String(query.server || '').toLowerCase() === 'tencent'
-      ? cookieDigest(process.env.TENCENT_COOKIE)
+      ? cookieDigest(process.env.TENCENT_COOKIE || cookieSource.peek())
       : '',
   ].join('|')
 

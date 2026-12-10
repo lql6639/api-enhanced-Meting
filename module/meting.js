@@ -400,6 +400,14 @@ async function handleMeting(query, request) {
 /**
  * 对外出口：包一层进程内缓存。
  * 只减少回源次数，响应头（Cache-Control 等）仍由 server.js 决定，语义不变。
+ *
+ * 腾讯源先预热远程 cookie：缓存键要带 cookie 摘要（换号即失效），
+ * 而键在 handleMeting 之前就要算好，所以这一次 await 是必要的。
+ * ensureCookie 永不抛错，失败时直接走环境变量/匿名。
  */
-module.exports = (query, request) =>
-  withMetingCache(query, () => handleMeting(query, request))
+module.exports = async (query, request) => {
+  if (String(query.server || '').toLowerCase() === 'tencent') {
+    await tencent.ensureCookie()
+  }
+  return withMetingCache(query, () => handleMeting(query, request))
+}
