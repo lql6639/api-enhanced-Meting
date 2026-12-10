@@ -53,26 +53,29 @@ $env:PORT=4000; node app.js
 
 | 页面 | 地址 |
 | ------ | ------ |
-| API 服务首页 | <http://localhost:3000/> |
-| **meting 文档页** | <http://localhost:3000/meting.html> |
-| 听歌打卡示例 | <http://localhost:3000/scrobble.html> |
+| **API 服务首页** | <http://localhost:3000/> |
+| **API 服务文档** | <http://localhost:3000/docs> |
+| **Meting 文档页** | <http://localhost:3000/meting.html> |
 
 ---
 
-## meting 兼容端点 `/meting`
+## Meting 兼容端点 `/meting`
 
 完全兼容 [injahow/meting-api](https://github.com/injahow/meting-api) 协议，APlayer / MetingJS 可直接对接，无需修改任何前端代码。
 
 ### 在线测试示例
 
-```
-http://localhost:3000/meting/?type=url&id=33894312
-http://localhost:3000/meting/?type=url&id=416892104&br=2000      ← FLAC 无损
-http://localhost:3000/meting/?type=pic&id=33894312&cover=500
-http://localhost:3000/meting/?type=lrc&id=33894312              ← 含中文翻译合并
-http://localhost:3000/meting/?type=song&id=33894312
-http://localhost:3000/meting/?type=playlist&id=2619366284
-http://localhost:3000/meting/?type=search&id=Adele&limit=5
+```bash
+单曲：http://localhost:3000/meting/?type=url&id=25640674
+无损：http://localhost:3000/meting/?type=url&id=25640674&br=2000
+封面：http://localhost:3000/meting/?type=pic&id=25640674
+歌词：http://localhost:3000/meting/?type=lrc&id=25640674
+歌名：http://localhost:3000/meting/?type=name&id=25640674
+歌手：http://localhost:3000/meting/?type=artist&id=25640674
+单曲JSON：http://localhost:3000/meting/?type=song&id=25640674
+歌单JSON：http://localhost:3000/meting/?type=playlist&id=3778678
+搜索（默认）：http://localhost:3000/meting/?type=search&id=周杰伦
+搜索（参数）：http://localhost:3000/meting/?type=search&id=周杰伦&server=tencent
 ```
 
 ### 参数说明
@@ -97,13 +100,6 @@ http://localhost:3000/meting/?type=search&id=Adele&limit=5
 
 `server=tencent` 时 `id` 用 QQ 音乐的 **songmid**（如 `002CqtaC3jYZpu`，
 歌单用 disstid），八种 `type` 全部支持：
-
-```bash
-/meting/?server=tencent&type=name&id=002CqtaC3jYZpu      → 虚拟
-/meting/?server=tencent&type=url&id=002CqtaC3jYZpu       → 302 到 QQ CDN 直链
-/meting/?server=tencent&type=playlist&id=7058245180&limit=50&offset=0
-/meting/?server=tencent&type=search&id=周杰伦&limit=10
-```
 
 - **音质**：匿名只能拿 **128k**。QQ 对 320k / flac 返回 `result=104003`，
   代码会按 `M800 → M500` 自动降级，不会 404。需要 320k 就把带 VIP 的 QQ
@@ -134,7 +130,7 @@ http://localhost:3000/meting/?type=search&id=Adele&limit=5
 </script>
 <script src="https://cdn.jsdelivr.net/npm/meting@2/dist/Meting.min.js"></script>
 
-<meting-js server="netease" type="playlist" id="2619366284"></meting-js>
+<meting-js server="netease" type="playlist" id="3778678"></meting-js>
 ```
 
 ---
@@ -357,27 +353,3 @@ app.js               # CLI 启动入口
 ```
 
 ---
-
-## 主要功能特性
-
-- 登录/注册/验证码
-- 用户信息、歌单、动态、播放记录
-- 歌曲、专辑、歌手、MV、歌词、评论、排行榜
-- 搜索、推荐、私人 FM、签到、云盘
-- **歌曲解锁（解灰）**：自动走替代音源
-- **听歌打卡**：`/scrobble`（明文）、`/scrobble/v1`（NCBL 加密）
-
----
-
-## 致谢
-
-- 原作者 [Binaryify/NeteaseCloudMusicApi](https://github.com/binaryify/NeteaseCloudMusicApi) 为本项目基础
-- [MoeFurina/NeteaseCloudMusicApiEnhanced](https://github.com/neteasecloudmusicapienhanced/api-enhanced) 提供持续维护与增强
-- [metowolf/Meting](https://github.com/metowolf/Meting) 提供 meting 协议参考
-- [injahow/meting-api](https://github.com/injahow/meting-api) 提供 meting 协议实现参考
-
----
-
-## License
-
-[MIT](./LICENSE)

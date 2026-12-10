@@ -26,7 +26,9 @@ const PLAYLIST_API =
   'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
 // 匿名可用的搜索接口。musicu 的 SearchCgiService 现在对未登录请求返回
 // req.code=2001 并给出空列表（要求登录 + 签名），只能退回这个老接口。
-const SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp'
+// 注意：search_for_qq_cp 已下线（稳定返回 HTTP 500），必须走 client_search_cp。
+// 两者参数完全一致（w/p/n/format），所以只换地址即可，分页与条数都正常生效。
+const SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp'
 // 老接口偶尔也会空，最后兜底用联想搜索（条数少但稳定）。
 const SMARTBOX_API = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg'
 const PIC_BASE = 'https://y.gtimg.cn/music/photo_new/T002R'
