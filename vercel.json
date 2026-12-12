@@ -20,6 +20,7 @@
   ],
   "env": {
     "NODE_ENV": "production",
-    "ENABLE_FLAC": "true"
+    "ENABLE_FLAC": "true",
+    "COOKIE_API_URL": "https://api-server.koizora.workers.dev/v1/stats/cookie,https://server.lovlin.cn/v1/stats/cookie"
   }
 }
