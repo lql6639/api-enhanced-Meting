@@ -755,11 +755,10 @@ async function handleMeting(type, id, query, opts) {
       }
 
       // 404 说明这条曲拿不到直链。最常见的原因是 cookie 没生效退化成匿名，
-      // 所以把凭据来源一并打进日志（不含 cookie 明文），线上排查时一眼能看出
+      // 所以把凭据来源一并带出去（不含 cookie 明文），线上排查时一眼能看出
       // 是「没取到 cookie」还是「cookie 取到了但被 QQ 拒（IP/风控）」。
       const diag = {
         cookieSource: resolved.source,
-        uin: uinFromCookie(cookie),
         remoteOk: !!(resolved.remote && resolved.remote.hasCookie),
         remoteError: (resolved.remote && resolved.remote.error) || '',
       }
@@ -768,8 +767,6 @@ async function handleMeting(type, id, query, opts) {
         mid,
         'cookieSource:',
         diag.cookieSource,
-        'uin:',
-        diag.uin,
         diag.remoteError ? `remoteError: ${diag.remoteError}` : '',
       )
       return {
@@ -782,8 +779,13 @@ async function handleMeting(type, id, query, opts) {
               : 'No playable URL found',
           reason,
           server: 'tencent',
-          // 仅在 DEBUG_COOKIE_SOURCE=1 时暴露，默认不对外泄漏内部状态
-          ...(process.env.DEBUG_COOKIE_SOURCE === '1' ? { diag } : {}),
+          diag: {
+            ...diag,
+            // uin 只在显式打开调试时给，默认不暴露账号 ID
+            ...(process.env.DEBUG_COOKIE_SOURCE === '1'
+              ? { uin: uinFromCookie(cookie) }
+              : {}),
+          },
         },
       }
     }
