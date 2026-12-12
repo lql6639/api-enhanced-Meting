@@ -223,10 +223,12 @@ function createConsoleSpinner(message = '启动中') {
  * @param {ModuleDefinition[]} [moduleDefs] Customized module definitions [advanced]
  * @returns {Promise<import("express").Express>} The server instance.
  */
-// 本服务自身初始化耗时：从 app.js 开始执行（依赖 require + generateConfig +
-// 路由注册）到 listen 就绪。刻意不包含 Vercel 容器/平台等待时间——那部分用
-// process.uptime() 量到的是平台调度延迟，参考价值不大。
+// 本服务自身初始化耗时，分两个口径：
+//  - bootMs: CPU 时间（user+system），反映真正消耗的计算/IO 代价
+//  - bootWallMs: 墙钟时间，会把 Vercel 的实例冻结、平台调度等待都算进去，
+//    数值可能远大于真实成本，仅用于判断「启动是否被平台卡住」
 let bootMs = null
+let bootWallMs = null
 
 async function constructServer(moduleDefs) {
   const app = express()
@@ -248,8 +250,15 @@ async function constructServer(moduleDefs) {
   app.use((req, res, next) => {
     if (/^\/(?:meting|stats)(?:\/|$)/.test(req.path)) {
       // ready 时已写入；万一没跑到 listen（极端情况）退化为首个请求的快照
-      if (bootMs === null) bootMs = Math.round(process.uptime() * 1000)
-      res.set('Server-Timing', `boot;dur=${bootMs}`)
+      if (bootMs === null) {
+        const cpu = process.cpuUsage(global.__appCpuT0)
+        bootMs = Math.round((cpu.user + cpu.system) / 1000)
+        bootWallMs = Date.now() - (global.__appT0 || Date.now())
+      }
+      res.set(
+        'Server-Timing',
+        `boot;dur=${bootMs}, wall;dur=${bootWallMs}, app;dur=0`,
+      )
     }
     next()
   })
@@ -615,7 +624,7 @@ async function constructServer(moduleDefs) {
         // 和「链路慢」；boot 是该实例自身的初始化成本。
         res.set(
           'Server-Timing',
-          `boot;dur=${bootMs == null ? 0 : bootMs}, app;dur=${Date.now() - handlerT0}`,
+          `boot;dur=${bootMs == null ? 0 : bootMs}, wall;dur=${bootWallMs == null ? 0 : bootWallMs}, app;dur=${Date.now() - handlerT0}`,
         )
 
         // 失败结果不能跟正常结果共用缓存头：直链 404、上游超时这类临时故障
@@ -712,9 +721,11 @@ async function serveNcmApi(options) {
 ╚═╝  ╚═╝╚═╝     ╚═╝      ╚══════╝╚═╝  ╚═══╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝╚══════╝╚═════╝ 
                                       Koizora
     `)
-    bootMs = Date.now() - (global.__appT0 || Date.now())
+    const cpu = process.cpuUsage(global.__appCpuT0)
+    bootMs = Math.round((cpu.user + cpu.system) / 1000)
+    bootWallMs = Date.now() - (global.__appT0 || Date.now())
     logger.info(
-      `Server started successfully @ http://${host ? host : 'localhost'}:${port} (boot ${bootMs}ms)`,
+      `Server started successfully @ http://${host ? host : 'localhost'}:${port} (boot ${bootMs}ms cpu / ${bootWallMs}ms wall)`,
     )
   })
 
