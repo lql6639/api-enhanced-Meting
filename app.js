@@ -3,6 +3,10 @@ const fs = require('fs')
 const path = require('path')
 const tmpPath = require('os').tmpdir()
 
+// 记录本服务自身初始化的起点（不含 Vercel 容器/平台调度等待），
+// server.js 在 listen 时用它算 boot 耗时，并通过 Server-Timing 输出
+global.__appT0 = Date.now()
+
 // engines 字段只在 npm/pnpm 安装时生效，直接 node app.js 不会被拦截，
 // 这里给出友好的最低版本检查（>=22，与 package.json engines 保持一致）
 const [major] = process.versions.node.split('.').map(Number)

@@ -223,7 +223,9 @@ function createConsoleSpinner(message = '启动中') {
  * @param {ModuleDefinition[]} [moduleDefs] Customized module definitions [advanced]
  * @returns {Promise<import("express").Express>} The server instance.
  */
-// 从进程启动到服务可响应（含 Node 启动、依赖 require、generateConfig、路由注册）
+// 本服务自身初始化耗时：从 app.js 开始执行（依赖 require + generateConfig +
+// 路由注册）到 listen 就绪。刻意不包含 Vercel 容器/平台等待时间——那部分用
+// process.uptime() 量到的是平台调度延迟，参考价值不大。
 let bootMs = null
 
 async function constructServer(moduleDefs) {
@@ -531,6 +533,7 @@ async function constructServer(moduleDefs) {
       })
 
       try {
+        const handlerT0 = Date.now()
         let usedCrypto = ''
         const moduleResponse = await moduleDef.module(query, (...params) => {
           const obj = [...params]
@@ -608,6 +611,13 @@ async function constructServer(moduleDefs) {
             }
           }
         }
+        // 函数内真实处理耗时（不含网络链路、不含 CDN），用于区分「函数慢」
+        // 和「链路慢」；boot 是该实例自身的初始化成本。
+        res.set(
+          'Server-Timing',
+          `boot;dur=${bootMs == null ? 0 : bootMs}, app;dur=${Date.now() - handlerT0}`,
+        )
+
         // 失败结果不能跟正常结果共用缓存头：直链 404、上游超时这类临时故障
         // 一旦被 CDN 缓存，问题会额外持续一个 TTL。成功（200/302）才放行。
         const respStatus = moduleResponse.status || 200
@@ -702,7 +712,7 @@ async function serveNcmApi(options) {
 ╚═╝  ╚═╝╚═╝     ╚═╝      ╚══════╝╚═╝  ╚═══╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝╚══════╝╚═════╝ 
                                       Koizora
     `)
-    bootMs = Math.round(process.uptime() * 1000)
+    bootMs = Date.now() - (global.__appT0 || Date.now())
     logger.info(
       `Server started successfully @ http://${host ? host : 'localhost'}:${port} (boot ${bootMs}ms)`,
     )
