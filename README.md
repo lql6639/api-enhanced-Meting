@@ -220,7 +220,7 @@ PUBLIC_BLOCK_PREFIXES=login,register,activate,captcha,sms,verify,user,cloud,voic
 | `ENABLE_GENERAL_UNBLOCK` | `false` | 是否启用全局自动解灰（不走 `/meting` 内部的按需解灰）                                         |
 | `ENABLE_FLAC`            | `true`  | 是否启用无损音质                                                                              |
 | `NETEASE_COOKIE`         | —       | 默认网易云 Cookie（详见下节）                                                                 |
-| `COOKIE_API_URL`         | —       | 腾讯源 cookie 的远程来源（默认 `https://server.lovlin.cn/v1/stats/cookie`），运行时拉取并缓存 10 分钟 |
+| `COOKIE_API_URL`         | —       | 腾讯源 cookie 的远程来源（默认 `https://server.lovlin.cn/v1/stats/cookie`；支持逗号分隔多源按序回退），运行时拉取并缓存 10 分钟 |
 | `COOKIE_API_TOKEN`       | —       | 远程 cookie 接口的鉴权（`Authorization: Bearer <token>`），上游未加鉴权时留空                 |
 | `TENCENT_COOKIE`         | —       | 腾讯 Cookie，仅当远程接口不可达时兜底（不会覆盖远程值）                                        |
 | `DEBUG_COOKIE_SOURCE`    | —       | 设为 `1` 时在腾讯源 404 响应里附带 `diag`（cookie 来源 / uin / 远程错误）                      |

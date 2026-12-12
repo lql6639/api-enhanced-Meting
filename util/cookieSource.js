@@ -26,8 +26,17 @@ let inflight = null
 let lastError = ''
 let updatedAt = 0 // 最近一次成功拉取的时间
 
+function endpoints() {
+  // 支持逗号分隔的多源，按序尝试：CF 可能对某些出口 IP 弹人机验证，
+  // 配一个 workers.dev 或直连地址做备用即可自动降级
+  return String(process.env.COOKIE_API_URL || DEFAULT_URL)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 function endpoint() {
-  return String(process.env.COOKIE_API_URL || DEFAULT_URL).trim()
+  return endpoints()[0] || DEFAULT_URL
 }
 
 /**
@@ -51,7 +60,7 @@ function getStatus() {
     hasCookie: !!cached,
     updatedAt,
     error: lastError,
-    url: endpoint(),
+    url: endpoints().join(','),
   }
 }
 
@@ -69,14 +78,17 @@ function normalize(data) {
   return typeof raw === 'string' ? raw.trim() : ''
 }
 
-async function fetchCookie() {
+function buildHeaders() {
   const headers = { Accept: 'application/json' }
   // 上游将来加鉴权时无需改代码，配 COOKIE_API_TOKEN 即可
   const token = String(process.env.COOKIE_API_TOKEN || '').trim()
   if (token) headers.Authorization = `Bearer ${token}`
+  return headers
+}
 
-  const res = await axios.get(endpoint(), {
-    headers,
+async function fetchFrom(url) {
+  const res = await axios.get(url, {
+    headers: buildHeaders(),
     timeout: TIMEOUT,
     proxy: false,
     validateStatus: () => true,
@@ -100,6 +112,27 @@ async function fetchCookie() {
 }
 
 /**
+ * 依次尝试所有源，返回第一个有效结果与它的地址。
+ * 全部失败时抛出汇总错误（每个源一条），便于一眼看出被哪个源拦了。
+ *
+ * @returns {Promise<{cookie: string, url: string}>}
+ */
+async function fetchCookie() {
+  const urls = endpoints()
+  const errors = []
+  for (const url of urls) {
+    try {
+      const cookie = await fetchFrom(url)
+      return { cookie, url }
+    } catch (e) {
+      const host = url.replace(/^https?:\/\//, '').split('/')[0]
+      errors.push(`${host}: ${(e && e.message) || e}`)
+    }
+  }
+  throw new Error(errors.join(' | ') || '未配置 COOKIE_API_URL')
+}
+
+/**
  * 取远程 cookie（带缓存与并发合并）。永不抛错，失败时返回旧值或空串。
  *
  * @returns {Promise<string>}
@@ -110,11 +143,11 @@ function get() {
 
   inflight = (async () => {
     try {
-      const cookie = await fetchCookie()
+      const { cookie, url } = await fetchCookie()
       if (cookie !== cached) {
         logger.info(
           'remote cookie 已更新（来源: ' +
-            endpoint().replace(/^https?:\/\//, '') +
+            url.replace(/^https?:\/\//, '').split('/')[0] +
             '）',
         )
       }
