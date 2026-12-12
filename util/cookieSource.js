@@ -81,7 +81,14 @@ async function fetchCookie() {
     proxy: false,
     validateStatus: () => true,
   })
-  if (res.status !== 200) throw new Error(`HTTP ${res.status}`)
+  if (res.status !== 200) {
+    // 带上响应体片段：403 多半是 Cloudflare WAF/地区拦截，片段里能看出是
+    // 「Attention Required / error code: 1020」还是业务层的 JSON 错误
+    const raw =
+      typeof res.data === 'string' ? res.data : JSON.stringify(res.data || '')
+    const snippet = raw.replace(/\s+/g, ' ').trim().slice(0, 120)
+    throw new Error(`HTTP ${res.status}${snippet ? `: ${snippet}` : ''}`)
+  }
 
   const cookie = normalize(res.data)
   if (!cookie) throw new Error('响应里没有 cookie')
