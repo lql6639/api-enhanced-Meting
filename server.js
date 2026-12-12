@@ -427,11 +427,13 @@ async function constructServer(moduleDefs) {
       // 交给 Vercel CDN 缓存，命中后不用再跑函数（部署在香港节点，回源一次约 0.5s）
       // - 列表/搜索：一小时更新一次就够
       // - 封面/歌词：302 目标不带签名、不会过期，长缓存可省掉每次播放的函数调用
-      // - 直链：路径里带时间戳，会过期，绝对不能缓存
+      // - 直链：会过期（网易云带时间戳、QQ 的 vkey 也是分钟级），不能长缓存；
+      //   但 30s 远小于剩余寿命，足以把首屏同时发出的重复请求和短时间内的
+      //   二次播放收敛成一次回源（原来 no-store 导致每次都打穿到函数，实测 7s）
       const type = req.query.type
       let cacheControl = 'public, s-maxage=3600, stale-while-revalidate=86400'
       if (type === 'url') {
-        cacheControl = 'no-store'
+        cacheControl = 'public, s-maxage=30, stale-while-revalidate=60'
       } else if (type === 'pic' || type === 'lrc') {
         cacheControl = 'public, s-maxage=86400, stale-while-revalidate=604800'
       }
@@ -585,6 +587,13 @@ async function constructServer(moduleDefs) {
             }
           }
         }
+        // 失败结果不能跟正常结果共用缓存头：直链 404、上游超时这类临时故障
+        // 一旦被 CDN 缓存，问题会额外持续一个 TTL。成功（200/302）才放行。
+        const respStatus = moduleResponse.status || 200
+        if (respStatus !== 200 && respStatus !== 302) {
+          res.setHeader('Cache-Control', 'no-store')
+        }
+
         if (moduleResponse.redirectUrl) {
           res.redirect(moduleResponse.status || 302, moduleResponse.redirectUrl)
           return
