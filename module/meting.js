@@ -403,7 +403,7 @@ async function handleMeting(query, request) {
  *
  * 腾讯源先预热远程 cookie：缓存键要带 cookie 摘要（换号即失效），
  * 而键在 handleMeting 之前就要算好，所以这一次 await 是必要的。
- * ensureCookie 永不抛错，失败时直接走环境变量/匿名。
+ * 远程优先，失败时回落 TENCENT_COOKIE / 匿名；ensureCookie 永不抛错。
  */
 module.exports = async (query, request) => {
   if (String(query.server || '').toLowerCase() === 'tencent') {

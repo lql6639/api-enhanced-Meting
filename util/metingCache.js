@@ -74,7 +74,7 @@ const buildKey = (query) =>
     query.search_type == null ? '' : query.search_type,
     cookieDigest(query.cookie),
     String(query.server || '').toLowerCase() === 'tencent'
-      ? cookieDigest(process.env.TENCENT_COOKIE || cookieSource.peek())
+      ? cookieDigest(cookieSource.peek() || process.env.TENCENT_COOKIE)
       : '',
   ].join('|')
 

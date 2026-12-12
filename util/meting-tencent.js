@@ -73,27 +73,47 @@ const QQ_COOKIE_RE = /(?:^|;\s*)(?:qm_keyst|qqmusic_key|uin|p_uin)=/
  *
  * 优先级：
  *  1. 请求里显式携带 QQ 音乐凭据（含 qm_keyst / uin 等）—— 可多账号隔离
- *  2. 环境变量 TENCENT_COOKIE —— 显式配置优先，便于自建部署指定账号
- *  3. 远程接口（COOKIE_API_URL，默认 server.lovlin.cn）—— 线上主渠道，
+ *  2. 远程接口（COOKIE_API_URL，默认 server.lovlin.cn）—— 主渠道，
+ *     Vercel 读不到仓库里的 .env，且换号不用重新部署
+ *  3. 环境变量 TENCENT_COOKIE —— 远程拉不到时才兜底（自建/VPS/离线调试）
  *  4. 空 —— 匿名，128k 可播，VIP/版权曲拿不到 purl
+ *
+ * 远程必须排在环境变量前面：Vercel/容器里残留一个过期 TENCENT_COOKIE 时，
+ * 环境变量优先会让请求静默退化成匿名（表现为 104003 → 404），
+ * 远程接口里的新 cookie 根本读不到。
  *
  * 注意：QQ 音乐的 cookie 与网易云的 MUSIC_U 不通用，不要拿 NETEASE_COOKIE 复用。
  *
  * @param {string|object} cookie 请求里的 cookie（可能是对象）
- * @returns {Promise<string>}
+ * @returns {Promise<{cookie: string, source: string, remote: object}>}
  */
-async function resolveCookie(cookie) {
+async function resolveCookieDetail(cookie) {
   const fromRequest = cookieToString(cookie)
-  if (fromRequest && QQ_COOKIE_RE.test(fromRequest)) return fromRequest
-
-  const fromEnv = String(process.env.TENCENT_COOKIE || '').trim()
-  if (fromEnv) return fromEnv
+  if (fromRequest && QQ_COOKIE_RE.test(fromRequest)) {
+    return { cookie: fromRequest, source: 'request', remote: null }
+  }
 
   const fromRemote = await cookieSource.get()
-  if (fromRemote) return fromRemote
+  if (fromRemote) {
+    return {
+      cookie: fromRemote,
+      source: 'remote',
+      remote: cookieSource.getStatus(),
+    }
+  }
+
+  const fromEnv = String(process.env.TENCENT_COOKIE || '').trim()
+  if (fromEnv && QQ_COOKIE_RE.test(fromEnv) && !/[\r\n]/.test(fromEnv)) {
+    return { cookie: fromEnv, source: 'env', remote: cookieSource.getStatus() }
+  }
 
   // 请求里带了但不是 QQ 凭据：宁可匿名，也不要把网易云 cookie 发给腾讯
-  return ''
+  return { cookie: '', source: 'anon', remote: cookieSource.getStatus() }
+}
+
+async function resolveCookie(cookie) {
+  const { cookie: resolved } = await resolveCookieDetail(cookie)
+  return resolved
 }
 
 /**
@@ -707,9 +727,10 @@ function buildItem(song, opts) {
  * @returns {Promise<{status: number, body: any, redirectUrl?: string}>}
  */
 async function handleMeting(type, id, query, opts) {
-  // QQ 音乐凭据：请求里带 qm_keyst/uin 就用请求的，否则依次回落到
-  // 远程接口（线上主渠道）和 TENCENT_COOKIE（保底）
-  const cookie = await resolveCookie(query.cookie)
+  // QQ 音乐凭据：请求里带 qm_keyst/uin 就用请求的，否则优先走远程接口
+  // （线上主渠道），远程拉不到才回落到 TENCENT_COOKIE
+  const resolved = await resolveCookieDetail(query.cookie)
+  const cookie = resolved.cookie
   const mid = String(id)
 
   switch (type) {
@@ -733,6 +754,24 @@ async function handleMeting(type, id, query, opts) {
         if (alt) return { status: 302, body: '', redirectUrl: alt }
       }
 
+      // 404 说明这条曲拿不到直链。最常见的原因是 cookie 没生效退化成匿名，
+      // 所以把凭据来源一并打进日志（不含 cookie 明文），线上排查时一眼能看出
+      // 是「没取到 cookie」还是「cookie 取到了但被 QQ 拒（IP/风控）」。
+      const diag = {
+        cookieSource: resolved.source,
+        uin: uinFromCookie(cookie),
+        remoteOk: !!(resolved.remote && resolved.remote.hasCookie),
+        remoteError: (resolved.remote && resolved.remote.error) || '',
+      }
+      logger.warn(
+        'tencent url 404, mid:',
+        mid,
+        'cookieSource:',
+        diag.cookieSource,
+        'uin:',
+        diag.uin,
+        diag.remoteError ? `remoteError: ${diag.remoteError}` : '',
+      )
       return {
         status: 404,
         body: {
@@ -743,6 +782,8 @@ async function handleMeting(type, id, query, opts) {
               : 'No playable URL found',
           reason,
           server: 'tencent',
+          // 仅在 DEBUG_COOKIE_SOURCE=1 时暴露，默认不对外泄漏内部状态
+          ...(process.env.DEBUG_COOKIE_SOURCE === '1' ? { diag } : {}),
         },
       }
     }
@@ -807,5 +848,6 @@ module.exports = {
   unblockByQQSong,
   findNeteaseId,
   resolveCookie,
+  resolveCookieDetail,
   ensureCookie,
 }

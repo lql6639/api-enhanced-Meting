@@ -24,6 +24,7 @@ let cached = '' // 最近一次成功拉到的 cookie（失败时继续沿用）
 let expiresAt = 0 // 下次允许重新拉取的时间戳
 let inflight = null
 let lastError = ''
+let updatedAt = 0 // 最近一次成功拉取的时间
 
 function endpoint() {
   return String(process.env.COOKIE_API_URL || DEFAULT_URL).trim()
@@ -37,6 +38,21 @@ function endpoint() {
  */
 function peek() {
   return cached
+}
+
+/**
+ * 诊断快照：远程接口有没有拉到、最近一次错误是什么。
+ * 线上排查「cookie 到底从哪来」时用（不含 cookie 明文）。
+ *
+ * @returns {{hasCookie: boolean, updatedAt: number, error: string, url: string}}
+ */
+function getStatus() {
+  return {
+    hasCookie: !!cached,
+    updatedAt,
+    error: lastError,
+    url: endpoint(),
+  }
 }
 
 /**
@@ -97,6 +113,7 @@ function get() {
       }
       cached = cookie
       expiresAt = Date.now() + OK_TTL
+      updatedAt = Date.now()
       lastError = ''
       return cached
     } catch (e) {
@@ -116,4 +133,4 @@ function get() {
   return inflight
 }
 
-module.exports = { get, peek }
+module.exports = { get, peek, getStatus }
