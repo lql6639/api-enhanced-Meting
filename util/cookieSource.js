@@ -12,7 +12,16 @@
 const axios = require('axios')
 const logger = require('./logger')
 
-const DEFAULT_URL = 'https://server.lovlin.cn/v1/stats/cookie'
+// 内置双源，覆盖两类出口网络：
+//  1) workers.dev 默认域 —— 不受 Cloudflare zone 级安全设置（Bot Fight Mode /
+//     Security Level）管辖，Vercel 等海外出口可直连；国内 DNS 被污染
+//  2) 自定义域 —— 国内 IP 直接放行；海外出口会被 CF 弹人机验证（403）
+//
+// 顺序按出口位置决定（见 endpoints）：国内先打自定义域、Vercel 先打 workers.dev。
+// 顺序搞反不会报错，但先打不可达的源要白等满 5s 超时才回退，冷启动会明显变慢。
+const WORKERS_URL = 'https://api-server.koizora.workers.dev/v1/stats/cookie'
+const CUSTOM_URL = 'https://server.lovlin.cn/v1/stats/cookie'
+const DEFAULT_URL = `${WORKERS_URL},${CUSTOM_URL}`
 const OK_TTL = 10 * 60 * 1000
 const FAIL_TTL = 30 * 1000
 const TIMEOUT = 5000
@@ -27,12 +36,19 @@ let lastError = ''
 let updatedAt = 0 // 最近一次成功拉取的时间
 
 function endpoints() {
-  // 支持逗号分隔的多源，按序尝试：CF 可能对某些出口 IP 弹人机验证，
-  // 配一个 workers.dev 或直连地址做备用即可自动降级
-  return String(process.env.COOKIE_API_URL || DEFAULT_URL)
+  // 显式配置优先，支持逗号分隔的多源按序回退
+  const configured = String(process.env.COOKIE_API_URL || '').trim()
+  const list = (configured || DEFAULT_URL)
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
+
+  if (configured) return list
+  // 未显式配置时按出口网络排序：Vercel 运行时注入 VERCEL=1，出口在海外；
+  // 其余（本地/VPS/国内容器）先打自定义域，避免 DNS 污染白等超时
+  return process.env.VERCEL
+    ? [WORKERS_URL, CUSTOM_URL]
+    : [CUSTOM_URL, WORKERS_URL]
 }
 
 function endpoint() {
