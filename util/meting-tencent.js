@@ -25,12 +25,13 @@ const MUSICU = 'https://u.y.qq.com/cgi-bin/musicu.fcg'
 const LYRIC_API = 'https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg'
 const PLAYLIST_API =
   'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
-// 匿名可用的搜索接口。musicu 的 SearchCgiService 现在对未登录请求返回
-// req.code=2001 并给出空列表（要求登录 + 签名），只能退回这个老接口。
-// 注意：search_for_qq_cp 已下线（稳定返回 HTTP 500），必须走 client_search_cp。
-// 两者参数完全一致（w/p/n/format），所以只换地址即可，分页与条数都正常生效。
-const SEARCH_API = 'https://c.y.qq.com/soso/fcgi-bin/client_search_cp'
-// 老接口偶尔也会空，最后兜底用联想搜索（条数少但稳定）。
+// 搜索走 musicu 的 SearchCgiService/DoSearchForQQMusicDesktop。
+// 该接口对**未登录**请求返回 req.code=2001 + 空列表，带上 cookie（uin 填进
+// comm）后正常给 30 条/页；匿名时只能退到联想接口（固定 4 条）。
+// 注意：client_search_cp / search_for_qq_cp 两个老接口均已下线（HTTP 500），
+// 不能再当主搜索用。
+const SEARCH_API = MUSICU
+// 匿名兜底：联想搜索条数少（约 4 条）但几乎不会被风控。
 const SMARTBOX_API = 'https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg'
 const PIC_BASE = 'https://y.gtimg.cn/music/photo_new/T002R'
 
@@ -581,37 +582,49 @@ async function getPlaylistTracks(disstid, cookie) {
  * @param {string} [cookie]
  * @returns {Promise<Array<object>>}
  */
+/**
+ * 单页搜索（musicu SearchCgiService）。
+ * 需要登录态：匿名会拿到 req.code=2001 与空列表，由上层退到联想接口。
+ *
+ * @param {string} keyword
+ * @param {number} limit   单页条数（musicu 单页上限 30）
+ * @param {number} page    页码，从 1 开始
+ * @param {string} [cookie]
+ * @returns {Promise<Array<{mid: string, name: string, artist: string, albumMid: string}>>}
+ */
 async function searchPaged(keyword, limit, page, cookie) {
-  const res = await axios.get(SEARCH_API, {
-    params: {
-      w: keyword,
-      p: page,
-      n: limit,
-      format: 'json',
-      g_tk: 5381,
-      loginUin: 0,
-      hostUin: 0,
-      inCharset: 'utf8',
-      outCharset: 'utf-8',
-      notice: 0,
-      platform: 'yqq.json',
-      needNewCode: 0,
+  const payload = {
+    comm: { ct: '19', cv: '1859', uin: uinFromCookie(cookie) },
+    req: {
+      method: 'DoSearchForQQMusicDesktop',
+      module: 'music.search.SearchCgiService',
+      param: {
+        query: keyword,
+        num_per_page: Math.min(limit, 30),
+        page_num: page,
+        search_type: 0,
+      },
     },
+  }
+  const res = await axios.get(SEARCH_API, {
+    params: { format: 'json', data: JSON.stringify(payload) },
     headers: headers(cookie),
     timeout: TIMEOUT,
     validateStatus: () => true,
   })
-  const list =
-    (res.data && res.data.data && res.data.data.song
-      ? res.data.data.song.list
-      : []) || []
+  const body =
+    (res.data && res.data.req && res.data.req.data && res.data.req.data.body) ||
+    {}
+  const code = res.data && res.data.req && res.data.req.code
+  if (code === 2001) throw new Error('search requires login (2001)')
+  const list = (body.song && body.song.list) || []
   return list
-    .filter((s) => s && s.songmid)
+    .filter((s) => s && s.mid)
     .map((s) => ({
-      mid: s.songmid,
-      name: s.songname || s.name || '',
+      mid: s.mid,
+      name: s.name || s.title || '',
       artist: (s.singer || []).map((x) => x.name).join(' / '),
-      albumMid: s.albummid || '',
+      albumMid: (s.album && s.album.mid) || '',
     }))
 }
 
@@ -653,8 +666,19 @@ async function searchSmartbox(keyword, limit, cookie) {
  */
 async function searchSongs(keyword, limit, page, cookie) {
   try {
-    const paged = await searchPaged(keyword, limit, page, cookie)
-    if (paged.length) return paged
+    // musicu 单页上限 30，limit 更大时按页补齐（最多 3 页，避免拖慢首屏）
+    const rows = []
+    for (let i = 0; i < 3 && rows.length < limit; i++) {
+      const one = await searchPaged(
+        keyword,
+        limit - rows.length,
+        page + i,
+        cookie,
+      )
+      if (!one.length) break
+      rows.push(...one)
+    }
+    if (rows.length) return rows.slice(0, limit)
   } catch (e) {
     logger.warn('tencent search paged failed:', (e && e.message) || e)
   }
