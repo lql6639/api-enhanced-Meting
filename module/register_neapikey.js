@@ -16,6 +16,7 @@ module.exports = async (query, request) => {
     params: { version, behavior },
     headers: { 'User-Agent': USER_AGENT },
     proxy: false,
+    timeout: Number(query.timeout) || 0,
   })
 
   if (!res.data || res.data.code !== 200 || !res.data.data) {

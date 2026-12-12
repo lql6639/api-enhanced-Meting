@@ -40,6 +40,8 @@ module.exports = async (query, request) => {
     },
     data: new URLSearchParams(data).toString(),
     proxy: false,
+    // 默认 0（不超时）保持原有行为；启动阶段会显式传 3s，避免跨境网络挂死
+    timeout: Number(query.timeout) || 0,
   })
 
   if (

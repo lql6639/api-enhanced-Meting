@@ -1,10 +1,15 @@
 const registerXeapiKey = require('../module/register_xeapikey')
 
-const getXeapiPublicKey = async (currentPublicKey = {}, deviceId = '') => {
+const getXeapiPublicKey = async (
+  currentPublicKey = {},
+  deviceId = '',
+  timeout = 0,
+) => {
   const result = await registerXeapiKey(
     {
       deviceId,
       currentKeyVersion: currentPublicKey.version || '',
+      timeout,
     },
     null,
   )
