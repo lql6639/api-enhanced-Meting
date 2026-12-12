@@ -216,55 +216,70 @@ function pickSip(sip) {
  * @returns {Promise<{url: string, reason: string}>} url 为空串表示无可用直链
  */
 async function getSongUrl(mid, br, cookie) {
+  const candidates = qualityCandidates(br)
   const uin = uinFromCookie(cookie)
   const guid = String(Math.floor(Math.random() * 9000000) + 1000000)
+
+  // 各音质档位并行请求。
+  // 串行时「最高档被拒 → 再试下一档」要多付一个 RTT（跨境一次 1~2s），
+  // 代价只是多发 1~2 个请求；挑选仍按 candidates 顺序，所以语义与串行一致
+  // （M800 可用就拿 M800，不会因为 M500 先返回而降级）。
+  const probes = await Promise.all(
+    candidates.map(async (q) => {
+      const payload = {
+        req_0: {
+          module: 'vkey.GetVkeyServer',
+          method: 'CgiGetVkey',
+          param: {
+            guid,
+            songmid: [mid],
+            songtype: [0],
+            uin,
+            loginflag: 1,
+            platform: '20',
+            filename: [`${q.prefix}${mid}${mid}${q.ext}`],
+          },
+        },
+        comm: { ...COMM, uin, format: 'json' },
+      }
+      try {
+        const data = await musicu(payload, cookie)
+        const body = (data && data.req_0 && data.req_0.data) || {}
+        const info = (body.midurlinfo || [])[0] || {}
+        return { q, info, body, error: '' }
+      } catch (e) {
+        return { q, info: {}, body: {}, error: (e && e.message) || 'error' }
+      }
+    }),
+  )
+
   const failed = []
   let vipOnly = false
 
-  for (const q of qualityCandidates(br)) {
-    const payload = {
-      req_0: {
-        module: 'vkey.GetVkeyServer',
-        method: 'CgiGetVkey',
-        param: {
-          guid,
-          songmid: [mid],
-          songtype: [0],
-          uin,
-          loginflag: 1,
-          platform: '20',
-          filename: [`${q.prefix}${mid}${mid}${q.ext}`],
-        },
-      },
-      comm: { ...COMM, uin, format: 'json' },
+  for (const { q, info, body, error } of probes) {
+    if (error) {
+      failed.push(`${q.prefix}:${error}`)
+      continue
     }
-
-    try {
-      const data = await musicu(payload, cookie)
-      const body = (data && data.req_0 && data.req_0.data) || {}
-      const info = (body.midurlinfo || [])[0] || {}
-      if (info.purl) {
-        const sip = pickSip(body.sip)
-        if (!sip) {
-          failed.push(`${q.prefix}:no-sip`)
-          continue
-        }
-        // 匿名只能拿 128k，成功降级时留一条 debug 便于排查音质问题
-        if (q.prefix !== qualityCandidates(br)[0].prefix) {
-          logger.info(
-            `tencent url downgraded for ${mid}: ${qualityCandidates(br)[0].prefix} -> ${q.prefix}`,
-          )
-        }
-        return {
-          url: (sip + info.purl).replace(/^http:\/\//, 'https://'),
-          reason: '',
-        }
+    if (info.purl) {
+      const sip = pickSip(body.sip)
+      if (!sip) {
+        failed.push(`${q.prefix}:no-sip`)
+        continue
       }
-      if (Number(info.result) === 104003) vipOnly = true
-      failed.push(`${q.prefix}:${info.result || 'empty'}`)
-    } catch (e) {
-      failed.push(`${q.prefix}:${(e && e.message) || 'error'}`)
+      // 匿名只能拿 128k，成功降级时留一条 debug 便于排查音质问题
+      if (q.prefix !== candidates[0].prefix) {
+        logger.info(
+          `tencent url downgraded for ${mid}: ${candidates[0].prefix} -> ${q.prefix}`,
+        )
+      }
+      return {
+        url: (sip + info.purl).replace(/^http:\/\//, 'https://'),
+        reason: '',
+      }
     }
+    if (Number(info.result) === 104003) vipOnly = true
+    failed.push(`${q.prefix}:${info.result || 'empty'}`)
   }
 
   logger.warn('tencent url unavailable, mid:', mid, 'tried:', failed.join(','))
@@ -666,19 +681,22 @@ async function searchSmartbox(keyword, limit, cookie) {
  */
 async function searchSongs(keyword, limit, page, cookie) {
   try {
-    // musicu 单页上限 30，limit 更大时按页补齐（最多 3 页，避免拖慢首屏）
+    // musicu 单页上限 30；limit 更大时并行翻页（最多 3 页 = 90 条）。
+    // 串行翻页要多付 N-1 个 RTT；某页失败不影响其它页，用 allSettled 收集。
+    const pages = Math.min(3, Math.max(1, Math.ceil(limit / 30)))
+    const settled = await Promise.allSettled(
+      Array.from({ length: pages }, (_, i) =>
+        searchPaged(keyword, Math.min(limit, 30), page + i, cookie),
+      ),
+    )
     const rows = []
-    for (let i = 0; i < 3 && rows.length < limit; i++) {
-      const one = await searchPaged(
-        keyword,
-        limit - rows.length,
-        page + i,
-        cookie,
-      )
-      if (!one.length) break
-      rows.push(...one)
+    for (const item of settled) {
+      if (item.status === 'fulfilled') rows.push(...item.value)
     }
     if (rows.length) return rows.slice(0, limit)
+
+    const firstFailure = settled.find((x) => x.status === 'rejected')
+    if (firstFailure) throw firstFailure.reason
   } catch (e) {
     logger.warn('tencent search paged failed:', (e && e.message) || e)
   }
