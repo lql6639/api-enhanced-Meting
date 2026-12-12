@@ -223,6 +223,9 @@ function createConsoleSpinner(message = '启动中') {
  * @param {ModuleDefinition[]} [moduleDefs] Customized module definitions [advanced]
  * @returns {Promise<import("express").Express>} The server instance.
  */
+// 从进程启动到服务可响应（含 Node 启动、依赖 require、generateConfig、路由注册）
+let bootMs = null
+
 async function constructServer(moduleDefs) {
   const app = express()
   const { CORS_ALLOW_ORIGIN } = process.env
@@ -230,6 +233,24 @@ async function constructServer(moduleDefs) {
   // trust proxy 默认开启（线上一般都在反向代理后），代价是 X-Forwarded-For 可被伪造，
   // 进而绕过 /search 的按 IP 限流。直连部署（无代理）时设 TRUST_PROXY=false。
   app.set('trust proxy', process.env.TRUST_PROXY !== 'false')
+
+  /**
+   * 冷启动耗时快照（Server-Timing: boot;dur=N）
+   *
+   * 首次请求时读取 process.uptime()，包含：Node 启动 + 依赖 require +
+   * generateConfig 的匿名 token/密钥刷新 + 455 个路由模块注册。
+   * 取首个请求的快照并固定，热实例沿用同一个值——据此能直接判断这次请求
+   * 是不是打了冷启动实例，不用去翻 Vercel 日志。
+   * 只挂在 /meting 与 /stats 上，静态资源不打扰。
+   */
+  app.use((req, res, next) => {
+    if (/^\/(?:meting|stats)(?:\/|$)/.test(req.path)) {
+      // ready 时已写入；万一没跑到 listen（极端情况）退化为首个请求的快照
+      if (bootMs === null) bootMs = Math.round(process.uptime() * 1000)
+      res.set('Server-Timing', `boot;dur=${bootMs}`)
+    }
+    next()
+  })
 
   /**
    * 关掉 Express 自动 ETag —— 不是为了省流量，是为了避免 304 把 CORS 头弄丢。
@@ -681,8 +702,9 @@ async function serveNcmApi(options) {
 ╚═╝  ╚═╝╚═╝     ╚═╝      ╚══════╝╚═╝  ╚═══╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═══╝ ╚═════╝╚══════╝╚═════╝ 
                                       Koizora
     `)
+    bootMs = Math.round(process.uptime() * 1000)
     logger.info(
-      `Server started successfully @ http://${host ? host : 'localhost'}:${port}`,
+      `Server started successfully @ http://${host ? host : 'localhost'}:${port} (boot ${bootMs}ms)`,
     )
   })
 
